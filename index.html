@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>フルーツマージパズル</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+    <style>
+        :root {
+            --bg-color: #fffae5;
+            --panel-color: rgba(255, 255, 255, 0.9);
+            --text-color: #5d4037;
+            --accent-color: #ff8a65;
+            --container-width: 400px;
+            --container-height: 600px;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            background-color: #ffe082;
+            font-family: 'Hiragino Kaku Gothic ProN', 'Meiryo', sans-serif;
+            overflow: hidden;
+            touch-action: none;
+        }
+
+        #game-container {
+            position: relative;
+            width: var(--container-width);
+            height: var(--container-height);
+            box-shadow: 0 15px 35px rgba(0,0,0,0.15);
+            border-radius: 12px;
+            overflow: hidden;
+            background: var(--bg-color);
+            max-height: 90vh;
+            max-width: 95vw;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 8px solid #8d6e63;
+        }
+
+        #game-container canvas {
+            max-height: 100%;
+            max-width: 100%;
+            object-fit: contain;
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 15px;
+            left: 15px;
+            right: 15px;
+            pointer-events: none;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            z-index: 30;
+        }
+
+        .stats {
+            background: var(--panel-color);
+            padding: 10px 15px;
+            border-radius: 15px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            min-width: 90px;
+            border: 3px solid #8d6e63;
+        }
+
+        .score-label { font-size: 12px; font-weight: bold; color: #8d6e63; }
+        .score-value { font-size: 22px; font-weight: 900; color: #5d4037; }
+
+        #next-preview {
+            background: var(--panel-color);
+            padding: 10px;
+            border-radius: 15px;
+            text-align: center;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            border: 3px solid #8d6e63;
+        }
+
+        #game-over {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(255, 255, 255, 0.95);
+            padding: 40px;
+            border-radius: 30px;
+            text-align: center;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            display: none;
+            z-index: 100;
+            width: 70%;
+            pointer-events: auto;
+            border: 6px solid #ff8a65;
+        }
+
+        button {
+            background: #ff8a65;
+            color: white;
+            border: none;
+            padding: 15px 30px;
+            font-size: 20px;
+            font-weight: 900;
+            border-radius: 40px;
+            cursor: pointer;
+            transition: all 0.2s;
+            margin-top: 20px;
+            box-shadow: 0 5px 0 #e64a19;
+        }
+
+        button:active {
+            transform: translateY(3px);
+            box-shadow: 0 2px 0 #e64a19;
+        }
+
+        .guide-line {
+            position: absolute;
+            top: 0;
+            border-left: 3px dotted rgba(141, 110, 99, 0.3);
+            height: 100%;
+            pointer-events: none;
+            display: none;
+            z-index: 5;
+        }
+
+        #floating-fruit {
+            position: absolute;
+            top: 70px;
+            pointer-events: none;
+            transform: translate(-50%, -50%);
+            display: none;
+            z-index: 25;
+            font-size: 30px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            text-shadow: 0 2px 5px rgba(0,0,0,0.2);
+        }
+
+        .deadline-visual {
+            position: absolute;
+            top: 120px;
+            width: 100%;
+            border-top: 4px dashed rgba(255, 87, 34, 0.4);
+            pointer-events: none;
+            z-index: 2;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <div id="ui-layer">
+            <div class="stats">
+                <div class="score-label">スコア</div>
+                <div id="score" class="score-value">0</div>
+            </div>
+            <div id="next-preview">
+                <div class="score-label">つぎ</div>
+                <div id="next-emoji" style="font-size: 30px; margin-top: 5px;">🍒</div>
+            </div>
+        </div>
+
+        <div class="deadline-visual"></div>
+        <div id="guide" class="guide-line"></div>
+        <div id="floating-fruit"></div>
+
+        <div id="game-over">
+            <h1 style="color:#e64a19; margin-bottom:10px;">GAME OVER</h1>
+            <p style="font-weight:bold; color:#8d6e63;">スコア</p>
+            <div id="final-score" class="score-value" style="font-size: 48px;">0</div>
+            <button onclick="resetGame()">もう一回！</button>
+        </div>
+    </div>
+
+    <script>
+        const { Engine, Render, Runner, World, Bodies, Body, Events, Composite, Vector } = Matter;
+
+        const WIDTH = 400;
+        const HEIGHT = 600;
+        const DEADLINE_Y = 120;
+        const DROP_DELAY = 600;
+        const DROP_Y = 70;
+
+        // フルーツ定義 (本家の進化順に合わせる)
+        const FRUIT_TYPES = [
+            { name: "さくらんぼ", radius: 15, color: "#ff4d4d", score: 2, emoji: "🍒" },
+            { name: "いちご", radius: 22, color: "#ff85a2", score: 4, emoji: "🍓" },
+            { name: "ぶどう", radius: 30, color: "#b366ff", score: 8, emoji: "🍇" },
+            { name: "デコポン", radius: 38, color: "#ffa500", score: 16, emoji: "🍊" },
+            { name: "かき", radius: 48, color: "#ff7b00", score: 32, emoji: "🍅" },
+            { name: "りんご", radius: 58, color: "#ff0000", score: 64, emoji: "🍎" },
+            { name: "なし", radius: 70, color: "#e6e600", score: 128, emoji: "🍐" },
+            { name: "もも", radius: 82, color: "#ffb3ba", score: 256, emoji: "🍑" },
+            { name: "パイナップル", radius: 95, color: "#f9d71c", score: 512, emoji: "🍍" },
+            { name: "メロン", radius: 110, color: "#a8e063", score: 1024, emoji: "🍈" },
+            { name: "スイカ", radius: 135, color: "#2d5a27", score: 2048, emoji: "🍉" },
+        ];
+
+        let engine, render, runner;
+        let currentFruitIndex = 0;
+        let nextFruitIndex = 0;
+        let score = 0;
+        let isGameOver = false;
+        let canDrop = true;
+        let deadlineTimer = null;
+
+        const container = document.getElementById('game-container');
+        const scoreEl = document.getElementById('score');
+        const finalScoreEl = document.getElementById('final-score');
+        const gameOverEl = document.getElementById('game-over');
+        const guideEl = document.getElementById('guide');
+        const floatingFruitEl = document.getElementById('floating-fruit');
+        const nextEmojiEl = document.getElementById('next-emoji');
+
+        function init() {
+            if (runner) Runner.stop(runner);
+            if (render) Render.stop(render);
+            if (engine) World.clear(engine.world);
+            
+            container.querySelectorAll('canvas').forEach(c => c.remove());
+
+            engine = Engine.create({ 
+                enableSleeping: true,
+                gravity: { y: 1.2 } // 少し重力を強めてキビキビ動かす
+            });
+
+            render = Render.create({
+                element: container,
+                engine: engine,
+                options: {
+                    width: WIDTH,
+                    height: HEIGHT,
+                    wireframes: false,
+                    background: 'transparent',
+                    showSleeping: false
+                }
+            });
+
+            Render.run(render);
+            runner = Runner.create();
+            Runner.run(runner, engine);
+
+            // 壁の設定 (滑りやすく、跳ねにくい)
+            const wallOptions = { 
+                isStatic: true, 
+                render: { fillStyle: '#8d6e63' }, 
+                friction: 0.1,
+                restitution: 0.1
+            };
+            const ground = Bodies.rectangle(WIDTH / 2, HEIGHT + 20, WIDTH, 60, wallOptions);
+            const leftWall = Bodies.rectangle(-20, HEIGHT / 2, 60, HEIGHT, wallOptions);
+            const rightWall = Bodies.rectangle(WIDTH + 20, HEIGHT / 2, 60, HEIGHT, wallOptions);
+            
+            World.add(engine.world, [ground, leftWall, rightWall]);
+
+            Events.on(engine, 'collisionStart', handleCollision);
+            Events.on(engine, 'afterUpdate', checkGameOver);
+            
+            // Emoji描画のためのカスタムレンダリング
+            Events.on(render, 'afterRender', () => {
+                const ctx = render.context;
+                const bodies = Composite.allBodies(engine.world);
+                
+                ctx.font = "bold 20px Arial";
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+
+                for (let body of bodies) {
+                    if (body.label === 'fruit') {
+                        const fruit = FRUIT_TYPES[body.index];
+                        // 半径に応じたフォントサイズ調整
+                        const fontSize = fruit.radius * 1.4;
+                        ctx.font = `${fontSize}px Arial`;
+                        ctx.save();
+                        ctx.translate(body.position.x, body.position.y);
+                        ctx.rotate(body.angle);
+                        ctx.fillText(fruit.emoji, 0, 0);
+                        ctx.restore();
+                    }
+                }
+            });
+
+            currentFruitIndex = getRandomFruitIndex();
+            nextFruitIndex = getRandomFruitIndex();
+            updateNextPreview();
+            updateFloatingFruit();
+            setupInputs();
+        }
+
+        function getRandomFruitIndex() {
+            // 最初の方は小さいフルーツ(0-4)のみ出現
+            return Math.floor(Math.random() * 5);
+        }
+
+        function setupInputs() {
+            const handleMove = (clientX) => {
+                if (isGameOver || !canDrop) return;
+                const rect = container.getBoundingClientRect();
+                const scaleX = WIDTH / rect.width;
+                const x = (clientX - rect.left) * scaleX;
+                updateVisuals(x);
+            };
+
+            const handleAction = (clientX) => {
+                if (isGameOver || !canDrop) return;
+                const rect = container.getBoundingClientRect();
+                const scaleX = WIDTH / rect.width;
+                const x = (clientX - rect.left) * scaleX;
+                dropFruit(x);
+            };
+
+            container.onmousemove = (e) => handleMove(e.clientX);
+            container.onmousedown = (e) => handleAction(e.clientX);
+            container.ontouchmove = (e) => { e.preventDefault(); handleMove(e.touches[0].clientX); };
+            container.ontouchend = (e) => { e.preventDefault(); const lastX = parseFloat(floatingFruitEl.dataset.gameX); if(!isNaN(lastX)) handleAction(lastX); };
+        }
+
+        function updateFloatingFruit() {
+            const fruit = FRUIT_TYPES[currentFruitIndex];
+            floatingFruitEl.innerText = fruit.emoji;
+            floatingFruitEl.style.fontSize = (fruit.radius * 1.8) + 'px';
+            if(canDrop && !isGameOver) floatingFruitEl.style.display = 'flex';
+        }
+
+        function updateVisuals(x) {
+            const radius = FRUIT_TYPES[currentFruitIndex].radius;
+            const limitedX = Math.max(radius + 15, Math.min(WIDTH - radius - 15, x));
+            
+            const rect = container.getBoundingClientRect();
+            const displayX = (limitedX / WIDTH) * rect.width;
+            const displayY = (DROP_Y / HEIGHT) * rect.height;
+
+            guideEl.style.display = 'block';
+            guideEl.style.left = displayX + 'px';
+
+            floatingFruitEl.style.display = 'flex';
+            floatingFruitEl.style.left = displayX + 'px';
+            floatingFruitEl.style.top = displayY + 'px';
+            floatingFruitEl.dataset.gameX = limitedX;
+        }
+
+        function dropFruit(x) {
+            if (!canDrop) return;
+            
+            const fruitType = FRUIT_TYPES[currentFruitIndex];
+            const radius = fruitType.radius;
+            const limitedX = Math.max(radius + 15, Math.min(WIDTH - radius - 15, x));
+
+            const fruit = Bodies.circle(limitedX, DROP_Y, radius, {
+                label: 'fruit',
+                index: currentFruitIndex,
+                restitution: 0.4,
+                friction: 0.1,
+                render: { fillStyle: fruitType.color }
+            });
+
+            World.add(engine.world, fruit);
+            
+            canDrop = false;
+            guideEl.style.display = 'none';
+            floatingFruitEl.style.display = 'none';
+
+            setTimeout(() => {
+                if (!isGameOver) {
+                    currentFruitIndex = nextFruitIndex;
+                    nextFruitIndex = getRandomFruitIndex();
+                    updateNextPreview();
+                    updateFloatingFruit();
+                    canDrop = true;
+                    const lastX = parseFloat(floatingFruitEl.dataset.gameX || WIDTH/2);
+                    updateVisuals(lastX);
+                }
+            }, DROP_DELAY);
+        }
+
+        function handleCollision(event) {
+            event.pairs.forEach(pair => {
+                const { bodyA, bodyB } = pair;
+                if (bodyA.label === 'fruit' && bodyB.label === 'fruit' && bodyA.index === bodyB.index) {
+                    const currentIndex = bodyA.index;
+                    
+                    // スイカ(最後)同士なら消滅させてスコアをたくさん入れる
+                    if (currentIndex === FRUIT_TYPES.length - 1) {
+                        score += 5000;
+                        scoreEl.innerText = score;
+                        World.remove(engine.world, [bodyA, bodyB]);
+                        return;
+                    }
+
+                    const newX = (bodyA.position.x + bodyB.position.x) / 2;
+                    const newY = (bodyA.position.y + bodyB.position.y) / 2;
+                    const nextIndex = currentIndex + 1;
+
+                    score += FRUIT_TYPES[nextIndex].score;
+                    scoreEl.innerText = score;
+
+                    World.remove(engine.world, [bodyA, bodyB]);
+
+                    const nextFruit = Bodies.circle(newX, newY, FRUIT_TYPES[nextIndex].radius, {
+                        label: 'fruit',
+                        index: nextIndex,
+                        restitution: 0.4,
+                        render: { fillStyle: FRUIT_TYPES[nextIndex].color }
+                    });
+                    
+                    // 合体時に少し跳ね上げる効果
+                    Body.setVelocity(nextFruit, { x: (Math.random() - 0.5) * 2, y: -2 });
+                    World.add(engine.world, nextFruit);
+                }
+            });
+        }
+
+        function updateNextPreview() {
+            nextEmojiEl.innerText = FRUIT_TYPES[nextFruitIndex].emoji;
+        }
+
+        function checkGameOver() {
+            const allBodies = Composite.allBodies(engine.world);
+            let isViolating = false;
+            for (let body of allBodies) {
+                // DROP_Yより下、かつDEADLINE_Yより上のエリアで止まっているフルーツをチェック
+                if (body.label === 'fruit' && body.position.y < DEADLINE_Y && body.position.y > DROP_Y + 10 && body.velocity.y < 0.2) {
+                    isViolating = true;
+                    break;
+                }
+            }
+            if (isViolating) {
+                if (!deadlineTimer) deadlineTimer = setTimeout(() => triggerGameOver(), 1500);
+            } else {
+                clearTimeout(deadlineTimer);
+                deadlineTimer = null;
+            }
+        }
+
+        function triggerGameOver() {
+            if (isGameOver) return;
+            isGameOver = true;
+            gameOverEl.style.display = 'block';
+            floatingFruitEl.style.display = 'none';
+            guideEl.style.display = 'none';
+            finalScoreEl.innerText = score;
+            Runner.stop(runner);
+        }
+
+        function resetGame() {
+            score = 0;
+            scoreEl.innerText = '0';
+            isGameOver = false;
+            canDrop = true;
+            gameOverEl.style.display = 'none';
+            init();
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
